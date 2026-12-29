@@ -1,7 +1,9 @@
-# Heads vs Tails: deploy on Vercel
-1. Unzip, then push the `coin-game` folder contents to a new GitHub repository (keep the `api` folder).
-2. In Vercel: Add New > Project, import the repository, leave settings as they are, and Deploy.
-3. In the project: Storage tab (or Marketplace) > Upstash > Redis > free plan, and connect it to this project.
-4. Redeploy (Deployments > latest > Redeploy).
+# Heads vs Tails: 
 
-No build step or packages. To reset scores, delete the `coin-game` key in the Upstash data browser.
+## Rules
+Pick heads or tails, then flip the coin. The side the coin lands on gets the points.
+
+If your pick is right, that team gets 1 point.
+If your pick is wrong, the other team (the side that landed) gets 0.5 points.
+About
+There is one scoreboard for everyone. Every visitor’s flips add to the same totals. No account is needed, and there is a short pause between flips.
