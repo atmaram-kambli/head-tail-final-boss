@@ -1,31 +1,30 @@
-const URL_ = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-const TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+const { createClient } = require('redis');
 const KEY = 'coin-game';
+let connecting;
 
-async function redis(path, body) {
-  const r = await fetch(URL_ + path, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify(body),
-  });
-  const data = await r.json();
-  if (!r.ok || data.error) throw new Error(data.error || 'Database error');
-  return data;
+// Reuse one connection while the function stays warm
+function db() {
+  if (!process.env.REDIS_URL) throw new Error('REDIS_URL is missing');
+  if (!connecting) {
+    const client = createClient({ url: process.env.REDIS_URL });
+    client.on('error', console.error);
+    connecting = client.connect().then(() => client).catch(e => { connecting = null; throw e; });
+  }
+  return connecting;
 }
 
-function totals(flat) {
+function totals(h) {
   const t = { headScore: 0, tailScore: 0, headCount: 0, tailCount: 0 };
-  for (let i = 0; i < (flat || []).length; i += 2) t[flat[i]] = Number(flat[i + 1]);
+  for (const k in h) t[k] = Number(h[k]);
   return t;
 }
 
 module.exports = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
-    if (!URL_ || !TOKEN) throw new Error('Database is not connected');
+    const redis = await db();
     if (req.method === 'GET') {
-      const { result } = await redis('', ['HGETALL', KEY]);
-      return res.status(200).json(totals(result));
+      return res.status(200).json(totals(await redis.hGetAll(KEY)));
     }
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
@@ -34,17 +33,17 @@ module.exports = async (req, res) => {
 
     // One flip every 2 seconds per visitor
     const ip = String(req.headers['x-forwarded-for'] || 'unknown').split(',')[0].trim();
-    const lock = await redis('', ['SET', `cooldown:${ip}`, '1', 'NX', 'EX', '2']);
-    if (lock.result !== 'OK') return res.status(429).json({ error: 'Wait a moment, then flip again' });
+    const lock = await redis.set(`cooldown:${ip}`, '1', { NX: true, EX: 2 });
+    if (lock !== 'OK') return res.status(429).json({ error: 'Wait a moment, then flip again' });
 
     const side = require('crypto').randomInt(2) ? 'head' : 'tail';
     const points = side === pick ? 1 : 0.5;
-    const out = await redis('/multi-exec', [
-      ['HINCRBYFLOAT', KEY, `${side}Score`, points],
-      ['HINCRBY', KEY, `${side}Count`, 1],
-      ['HGETALL', KEY],
-    ]);
-    res.status(200).json({ side, points, totals: totals(out[2].result) });
+    const out = await redis.multi()
+      .hIncrByFloat(KEY, `${side}Score`, points)
+      .hIncrBy(KEY, `${side}Count`, 1)
+      .hGetAll(KEY)
+      .exec();
+    res.status(200).json({ side, points, totals: totals(out[2]) });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: 'The scoreboard is unavailable. Try again shortly.' });
